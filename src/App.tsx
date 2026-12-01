@@ -25,11 +25,7 @@ interface Feedback { id: number; guest: string; rating: number; comment: string;
 
 // ─── Seed data ─────────────────────────────────────────────────────────────────
 
-const seedFeedback: Feedback[] = [
-  { id: 1, guest: "Maria Santos", rating: 5, comment: "World Viewcation made our Palawan trip unforgettable! Every detail was perfectly arranged.", date: "2026-08-28", approved: true },
-  { id: 2, guest: "James Tan", rating: 4, comment: "Great service and very responsive team. The Japan package was well-organized.", date: "2026-08-20", approved: true },
-  { id: 3, guest: "Lea Bautista", rating: 5, comment: "Best travel agency in Laguna! They handled everything from visa to hotel. Highly recommend.", date: "2026-09-01", approved: false },
-];
+
 
 // ─── Icons ──────────────────────────────────────────────────────────────────────
 const Icon = {
@@ -1016,22 +1012,66 @@ function GalleryPanel() {
 
 // ─── Feedback Panel ──────────────────────────────────────────────────────────────
 function FeedbackPanel() {
-  const [items, setItems] = useState<Feedback[]>(seedFeedback);
+  const [items, setItems] = useState<Feedback[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ guest: "", rating: 5, comment: "", screenshot: "" });
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [screenshotName, setScreenshotName] = useState("");
   const [uploadError, setUploadError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
   const screenshotRef = useRef<HTMLInputElement>(null);
 
-  const add = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.guest || !form.comment) return;
-    setItems(f => [...f, { ...form, id: Date.now(), date: new Date().toISOString().split("T")[0], approved: false }]);
+  useEffect(() => {
+    api("/api/admin/feedback")
+      .then(({ res, data }) => {
+        if (res.ok) setItems(data as Feedback[]);
+        else setLoadError("Couldn't load the feedback.");
+      })
+      .catch(() => setLoadError("Couldn't reach the server."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const resetForm = () => {
     setForm({ guest: "", rating: 5, comment: "", screenshot: "" });
+    setScreenshotFile(null);
     setScreenshotName("");
     setUploadError("");
+    setFormError("");
     if (screenshotRef.current) screenshotRef.current.value = "";
-    setShowForm(false);
+  };
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!form.guest.trim() || !form.comment.trim()) {
+      setFormError("Please enter the guest's name and comment.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const body = new FormData();
+      body.append("guest", form.guest.trim());
+      body.append("rating", String(form.rating));
+      body.append("comment", form.comment.trim());
+      if (screenshotFile) body.append("screenshot", screenshotFile);
+
+      const { res, data } = await api("/api/admin/feedback", { method: "POST", body });
+      if (!res.ok) {
+        setFormError(data.error ?? "Couldn't save the feedback. Please try again.");
+        return;
+      }
+      setItems(f => [data as Feedback, ...f]);
+      resetForm();
+      setShowForm(false);
+    } catch {
+      setFormError("Couldn't reach the server. Please check your connection.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const uploadScreenshot = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1039,8 +1079,8 @@ function FeedbackPanel() {
     if (!file) return;
     setUploadError("");
 
-    if (!file.type.startsWith("image/")) {
-      setUploadError("Please choose a valid image file.");
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setUploadError("Please choose a PNG, JPG, or WEBP image.");
       e.target.value = "";
       return;
     }
@@ -1053,6 +1093,7 @@ function FeedbackPanel() {
     const reader = new FileReader();
     reader.onload = event => {
       setForm(current => ({ ...current, screenshot: event.target?.result as string }));
+      setScreenshotFile(file);
       setScreenshotName(file.name);
     };
     reader.onerror = () => setUploadError("We couldn't read that image. Please try another file.");
@@ -1061,13 +1102,38 @@ function FeedbackPanel() {
 
   const removeScreenshot = () => {
     setForm(current => ({ ...current, screenshot: "" }));
+    setScreenshotFile(null);
     setScreenshotName("");
     setUploadError("");
     if (screenshotRef.current) screenshotRef.current.value = "";
   };
 
-  const toggleApproval = (id: number) => setItems(f => f.map(item => item.id === id ? { ...item, approved: !item.approved } : item));
-  const remove = (id: number) => setItems(f => f.filter(item => item.id !== id));
+  const toggleApproval = async (item: Feedback) => {
+    setActionError("");
+    try {
+      const { res, data } = await api(`/api/admin/feedback/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved: !item.approved }),
+      });
+      if (res.ok) setItems(f => f.map(i => (i.id === item.id ? (data as Feedback) : i)));
+      else setActionError(data.error ?? "Couldn't update the feedback.");
+    } catch {
+      setActionError("Couldn't reach the server.");
+    }
+  };
+
+  const remove = async (item: Feedback) => {
+    if (!window.confirm(`Delete the feedback from "${item.guest}"? This can't be undone.`)) return;
+    setActionError("");
+    try {
+      const { res, data } = await api(`/api/admin/feedback/${item.id}`, { method: "DELETE" });
+      if (res.ok) setItems(f => f.filter(i => i.id !== item.id));
+      else setActionError(data.error ?? "Couldn't delete the feedback.");
+    } catch {
+      setActionError("Couldn't reach the server.");
+    }
+  };
 
   return (
     <div>
@@ -1088,7 +1154,7 @@ function FeedbackPanel() {
             <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "16px", marginBottom: "16px" }}>
               <div>
                 <label className="form-label">Guest Name</label>
-                <input className="form-input" placeholder="e.g. Maria Santos" value={form.guest} onChange={e => setForm(f => ({ ...f, guest: e.target.value }))} />
+                <input className="form-input" placeholder="e.g. Maria Santos" maxLength={100} value={form.guest} onChange={e => setForm(f => ({ ...f, guest: e.target.value }))} />
               </div>
               <div>
                 <label className="form-label">Rating (1–5)</label>
@@ -1099,7 +1165,7 @@ function FeedbackPanel() {
             </div>
             <div style={{ marginBottom: "20px" }}>
               <label className="form-label">Comment / Testimonial</label>
-              <textarea className="form-input" placeholder="Enter the guest's feedback..." rows={3} value={form.comment} onChange={e => setForm(f => ({ ...f, comment: e.target.value }))} style={{ resize: "vertical" }} />
+              <textarea className="form-input" placeholder="Enter the guest's feedback..." rows={3} maxLength={2000} value={form.comment} onChange={e => setForm(f => ({ ...f, comment: e.target.value }))} style={{ resize: "vertical" }} />
             </div>
             <div style={{ marginBottom: "20px" }}>
               <label className="form-label">
@@ -1137,10 +1203,13 @@ function FeedbackPanel() {
               )}
               {uploadError && <div role="alert" style={{ color: "#b91c1c", fontSize: "12px", marginTop: "7px" }}>{uploadError}</div>}
             </div>
-            <button className="btn-primary" type="submit">Save Feedback</button>
+            {formError && <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{formError}</div>}
+            <button className="btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save Feedback"}</button>
           </form>
         </div>
       )}
+
+      {actionError && <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{actionError}</div>}
 
       <div style={{ display: "grid", gap: "14px" }}>
         {items.map(item => (
@@ -1161,20 +1230,20 @@ function FeedbackPanel() {
                     {item.approved ? "Published" : "Pending"}
                   </span>
                 </div>
-                <p style={{ fontSize: "14px", color: "#475569", lineHeight: 1.6, marginBottom: "8px" }}>"{item.comment}"</p>
+                <p style={{ fontSize: "14px", color: "#475569", lineHeight: 1.6, marginBottom: "8px", whiteSpace: "pre-wrap" }}>"{item.comment}"</p>
                 {item.screenshot && (
                   <div style={{ margin: "12px 0" }}>
                     <div style={{ fontFamily: "Poppins, sans-serif", fontSize: "11px", fontWeight: 600, color: "#6b82a0", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.05em" }}>Feedback screenshot</div>
                     <img src={item.screenshot} alt={`Feedback screenshot from ${item.guest}`} style={{ display: "block", width: "220px", maxWidth: "100%", height: "132px", objectFit: "cover", borderRadius: "10px", border: "1px solid #d4e2f0", background: "#f8fbff" }} />
                   </div>
                 )}
-                <div style={{ fontSize: "12px", color: "#94a3b8" }}>Submitted {new Date(item.date).toLocaleDateString("en-PH", { month: "long", day: "numeric", year: "numeric" })}</div>
+                <div style={{ fontSize: "12px", color: "#94a3b8" }}>Added {new Date(`${item.date}T00:00:00`).toLocaleDateString("en-PH", { month: "long", day: "numeric", year: "numeric" })}</div>
               </div>
               <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
-                <button onClick={() => toggleApproval(item.id)} className="btn-outline" style={{ padding: "7px 14px", fontSize: "12px", display: "flex", alignItems: "center", gap: "5px" }}>
+                <button onClick={() => toggleApproval(item)} className="btn-outline" style={{ padding: "7px 14px", fontSize: "12px", display: "flex", alignItems: "center", gap: "5px" }}>
                   {item.approved ? <><Icon.Eye /> Hide</> : <><Icon.Check /> Publish</>}
                 </button>
-                <button onClick={() => remove(item.id)} style={{ background: "#fef2f2", border: "none", borderRadius: "8px", padding: "8px", cursor: "pointer", color: "#b91c1c" }}
+                <button onClick={() => remove(item)} style={{ background: "#fef2f2", border: "none", borderRadius: "8px", padding: "8px", cursor: "pointer", color: "#b91c1c" }}
                   onMouseEnter={e => (e.currentTarget.style.background = "#fee2e2")}
                   onMouseLeave={e => (e.currentTarget.style.background = "#fef2f2")}>
                   <Icon.Trash />
@@ -1183,6 +1252,17 @@ function FeedbackPanel() {
             </div>
           </div>
         ))}
+        {loading && (
+          <div className="section-card" style={{ textAlign: "center", padding: "48px", color: "#6b82a0" }}>Loading feedback…</div>
+        )}
+        {loadError && (
+          <div className="section-card" style={{ textAlign: "center", padding: "48px", color: "#b91c1c" }}>{loadError}</div>
+        )}
+        {!loading && !loadError && items.length === 0 && (
+          <div className="section-card" style={{ textAlign: "center", padding: "48px", color: "#6b82a0" }}>
+            <div style={{ fontSize: "14px" }}>No feedback yet. Add the first one above.</div>
+          </div>
+        )}
       </div>
     </div>
   );
