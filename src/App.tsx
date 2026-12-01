@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, Fragment } from "react";
 import logoImg from "@/imports/Logo.jpeg";
 import dashboardWelcomeImg from "@/imports/DashboardWelcome.jpeg";
 
@@ -7,13 +7,23 @@ type View = "login" | "dashboard" | "promos" | "gallery" | "feedback" | "setting
 type Theme = "light" | "dark";
 
 interface User { name: string; email: string; role: string; photo?: string; }
-interface Inquiry { id: number; name: string; destination: string; date: string; status: "New" | "In Progress" | "Resolved"; }
+interface Inquiry {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  destination: string;
+  travelDate: string;
+  details: Record<string, string>;
+  status: "New" | "In Progress" | "Resolved";
+  notified: boolean;
+  createdAt: string;
+}
 interface Promo { id: number; title: string; destination: string; discount: string; validUntil: string; active: boolean; photo?: string; }
 interface GalleryPhoto { id: number; url: string; caption: string; category: string; }
 interface Feedback { id: number; guest: string; rating: number; comment: string; date: string; approved: boolean; screenshot?: string; }
 
 // ─── Seed data ─────────────────────────────────────────────────────────────────
-const seedInquiries: Inquiry[] = [];
 
 const seedFeedback: Feedback[] = [
   { id: 1, guest: "Maria Santos", rating: 5, comment: "World Viewcation made our Palawan trip unforgettable! Every detail was perfectly arranged.", date: "2026-08-28", approved: true },
@@ -301,17 +311,64 @@ function Sidebar({ view, setView, user, onLogout }: { view: View; setView: (v: V
 }
 
 // ─── Dashboard Home ──────────────────────────────────────────────────────────────
-function DashboardHome({ user, inquiries }: { user: User; inquiries: Inquiry[] }) {
+type DashStats = { today: number; total: number; promos: number; feedback: number; unsent: number };
+const INQUIRY_STATUSES: Inquiry["status"][] = ["New", "In Progress", "Resolved"];
+
+function DashboardHome({ user }: { user: User }) {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const stats = [
-    { label: "Inquiries Received", value: 0, note: "Today", icon: Icon.Mail, color: "#1e4f91", background: "#e8f4fd" },
-    { label: "Total Inquiries", value: 0, note: "All time", icon: Icon.Users, color: "#5a8228", background: "#edf4e0" },
-    { label: "Active Promos", value: 0, note: "Currently live", icon: Icon.Tag, color: "#e07b20", background: "#fff4e8" },
-    { label: "Published Feedback", value: 0, note: "Guest testimonials", icon: Icon.MessageSquare, color: "#2563b0", background: "#eaf2ff" },
+
+  const [stats, setStats] = useState<DashStats | null>(null);
+  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  useEffect(() => {
+    api("/api/admin/dashboard")
+      .then(({ res, data }) => {
+        if (res.ok) {
+          setStats(data.stats as DashStats);
+          setInquiries(data.inquiries as Inquiry[]);
+        } else {
+          setLoadError("Couldn't load the dashboard numbers.");
+        }
+      })
+      .catch(() => setLoadError("Couldn't reach the server."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const changeStatus = async (inq: Inquiry, status: Inquiry["status"]) => {
+    setActionError("");
+    try {
+      const { res, data } = await api(`/api/admin/bookings/${inq.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) setInquiries(list => list.map(i => (i.id === inq.id ? { ...i, status } : i)));
+      else setActionError(data.error ?? "Couldn't update the status.");
+    } catch {
+      setActionError("Couldn't reach the server.");
+    }
+  };
+
+  const num = (n?: number) => (loading || n === undefined ? "–" : n);
+  const stat = [
+    { label: "Inquiries Received", value: num(stats?.today), note: "Today", icon: Icon.Mail, color: "#1e4f91", background: "#e8f4fd" },
+    { label: "Total Inquiries", value: num(stats?.total), note: "All time", icon: Icon.Users, color: "#5a8228", background: "#edf4e0" },
+    { label: "Active Promos", value: num(stats?.promos), note: "Currently live", icon: Icon.Tag, color: "#e07b20", background: "#fff4e8" },
+    { label: "Published Feedback", value: num(stats?.feedback), note: "Guest testimonials", icon: Icon.MessageSquare, color: "#2563b0", background: "#eaf2ff" },
   ];
 
-  const statusColor = (s: string) => s === "New" ? { bg: "#e8f4fd", color: "#1e4f91" } : s === "In Progress" ? { bg: "#edf4e0", color: "#5a8228" } : { bg: "#f0fdf4", color: "#166534" };
+  const statusColor = (s: string) =>
+    s === "New" ? { bg: "#e8f4fd", color: "#1e4f91" } : s === "In Progress" ? { bg: "#edf4e0", color: "#5a8228" } : { bg: "#f0fdf4", color: "#166534" };
+
+  const fmtSubmitted = (iso: string) =>
+    new Date(iso).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
+  const fmtTravel = (d: string) =>
+    d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-PH", { month: "long", day: "numeric", year: "numeric" }) : "-";
 
   return (
     <div>
@@ -349,7 +406,7 @@ function DashboardHome({ user, inquiries }: { user: User; inquiries: Inquiry[] }
 
       {/* Status overview */}
       <div className="status-grid" aria-label="Dashboard status overview">
-        {stats.map(({ label, value, note, icon: StatIcon, color, background }) => (
+        {stat.map(({ label, value, note, icon: StatIcon, color, background }) => (
           <div key={label} className="stat-card status-card">
             <div className="status-icon" style={{ color, background }}>
               <StatIcon />
@@ -369,6 +426,19 @@ function DashboardHome({ user, inquiries }: { user: User; inquiries: Inquiry[] }
           <h2 style={{ fontFamily: "Poppins, sans-serif", fontSize: "17px", fontWeight: 700, color: "#1a2e4a" }}>Recent Inquiries</h2>
           <span style={{ fontSize: "12px", color: "#6b82a0" }}>Last 7 days</span>
         </div>
+
+        {stats && stats.unsent > 0 && (
+          <div role="alert" style={{ background: "#fef9e7", border: "1px solid #fde68a", borderRadius: "10px", padding: "12px 14px", marginBottom: "16px", color: "#92400e", fontSize: "13px" }}>
+            {stats.unsent} {stats.unsent === 1 ? "inquiry was" : "inquiries were"} saved, but the email notification didn't send. Look for the "Email not sent" tag below and follow up with the guest directly.
+          </div>
+        )}
+        {loadError && (
+          <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{loadError}</div>
+        )}
+        {actionError && (
+          <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{actionError}</div>
+        )}
+
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
@@ -381,20 +451,62 @@ function DashboardHome({ user, inquiries }: { user: User; inquiries: Inquiry[] }
             <tbody>
               {inquiries.map(inq => {
                 const sc = statusColor(inq.status);
+                const open = openId === inq.id;
                 return (
-                  <tr key={inq.id} style={{ borderBottom: "1px solid #f0f5fb", transition: "background 0.15s" }}
-                    onMouseEnter={e => (e.currentTarget.style.background = "#f8fbff")}
-                    onMouseLeave={e => (e.currentTarget.style.background = "transparent")}>
-                    <td style={{ padding: "13px 12px", fontWeight: 600, fontSize: "14px", color: "#1a2e4a" }}>{inq.name}</td>
-                    <td style={{ padding: "13px 12px", fontSize: "14px", color: "#6b82a0" }}>{inq.destination}</td>
-                    <td style={{ padding: "13px 12px", fontSize: "13px", color: "#6b82a0" }}>{new Date(inq.date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}</td>
-                    <td style={{ padding: "13px 12px" }}>
-                      <span className="badge" style={{ background: sc.bg, color: sc.color }}>{inq.status}</span>
-                    </td>
-                  </tr>
+                  <Fragment key={inq.id}>
+                    <tr
+                      style={{ borderBottom: open ? "none" : "1px solid #f0f5fb", transition: "background 0.15s", cursor: "pointer" }}
+                      onClick={() => setOpenId(open ? null : inq.id)}
+                      onMouseEnter={e => (e.currentTarget.style.background = "#f8fbff")}
+                      onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
+                    >
+                      <td style={{ padding: "13px 12px", fontWeight: 600, fontSize: "14px", color: "#1a2e4a" }}>
+                        {inq.name}
+                        {!inq.notified && (
+                          <span className="badge" style={{ marginLeft: "8px", background: "#fef9e7", color: "#92400e" }}>Email not sent</span>
+                        )}
+                      </td>
+                      <td style={{ padding: "13px 12px", fontSize: "14px", color: "#6b82a0" }}>{inq.destination || "-"}</td>
+                      <td style={{ padding: "13px 12px", fontSize: "13px", color: "#6b82a0" }}>{fmtSubmitted(inq.createdAt)}</td>
+                      <td style={{ padding: "13px 12px" }} onClick={e => e.stopPropagation()}>
+                        <select
+                          value={inq.status}
+                          onChange={e => changeStatus(inq, e.target.value as Inquiry["status"])}
+                          aria-label={`Status for ${inq.name}`}
+                          style={{ background: sc.bg, color: sc.color, border: "none", borderRadius: "20px", padding: "5px 10px", fontSize: "12px", fontFamily: "Poppins, sans-serif", fontWeight: 600, cursor: "pointer" }}
+                        >
+                          {INQUIRY_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr style={{ borderBottom: "1px solid #f0f5fb" }}>
+                        <td colSpan={4} style={{ padding: "4px 12px 20px" }}>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "14px 24px", background: "#f8fbff", borderRadius: "12px", padding: "16px 18px", border: "1px solid #e4eef8" }}>
+                            {[
+                              ["Email", <a key="e" href={`mailto:${inq.email}`} style={{ color: "#1e4f91" }}>{inq.email}</a>],
+                              ["Phone", inq.phone ? <a key="p" href={`tel:${inq.phone}`} style={{ color: "#1e4f91" }}>{inq.phone}</a> : "-"],
+                              ["Travel date", fmtTravel(inq.travelDate)],
+                              ...Object.entries(inq.details).map(([k, v]) => [k, v] as [string, string]),
+                            ].map(([label, value]) => (
+                              <div key={String(label)}>
+                                <div style={{ fontFamily: "Poppins, sans-serif", fontSize: "11px", fontWeight: 600, color: "#6b82a0", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "3px" }}>{label}</div>
+                                <div style={{ fontSize: "13px", color: "#1a2e4a", lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{value}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
-              {inquiries.length === 0 && (
+              {loading && (
+                <tr>
+                  <td colSpan={4} style={{ padding: "42px 16px", textAlign: "center", color: "#6b82a0", fontSize: "14px" }}>Loading inquiries…</td>
+                </tr>
+              )}
+              {!loading && !loadError && inquiries.length === 0 && (
                 <tr>
                   <td colSpan={4} style={{ padding: "42px 16px", textAlign: "center" }}>
                     <div style={{ width: "44px", height: "44px", borderRadius: "12px", background: "#e8f4fd", color: "#1e4f91", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: "10px" }}>
@@ -412,7 +524,6 @@ function DashboardHome({ user, inquiries }: { user: User; inquiries: Inquiry[] }
     </div>
   );
 }
-
 // ─── Promo Creation ──────────────────────────────────────────────────────────────
 async function api(url: string, init?: RequestInit) {
   const res = await fetch(url, init);
@@ -1255,7 +1366,7 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
 export default function App() {
   const [view, setView] = useState<View>("login");
   const [user, setUser] = useState<User | null>(null);
-  const [inquiries] = useState<Inquiry[]>(seedInquiries);
+  
   const [theme, setTheme] = useState<Theme>("light");
 
   const login = (u: User) => { setUser(u); setView("dashboard"); };
@@ -1303,7 +1414,7 @@ export default function App() {
       <Sidebar view={view} setView={setView} user={user} onLogout={logout} />
       <main style={{ marginLeft: "240px", flex: 1, padding: "32px 36px", minHeight: "100vh", overflowY: "auto", background: bg }}>
         <div style={{ maxWidth: "1100px" }}>
-          {view === "dashboard" && <DashboardHome user={user} inquiries={inquiries} />}
+          {view === "dashboard" && <DashboardHome user={user} />}
           {view === "promos" && <PromosPanel />}
           {view === "gallery" && <GalleryPanel />}
           {view === "feedback" && <FeedbackPanel />}
