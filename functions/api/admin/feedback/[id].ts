@@ -39,6 +39,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ env, params }) => {
   if (!row) return Response.json({ error: "Feedback not found." }, { status: 404 });
 
   await env.DB.prepare("DELETE FROM feedback WHERE id = ?1").bind(id).run();
+  await env.DB.prepare("DELETE FROM feedback_votes WHERE feedback_id = ?1").bind(id).run();
 
   // Also remove the uploaded screenshot from R2 (only files under feedback/)
   const base = env.PUBLIC_IMAGE_BASE?.replace(/\/$/, "");
