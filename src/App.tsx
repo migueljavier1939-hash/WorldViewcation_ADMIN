@@ -159,7 +159,98 @@ const Icon = {
 };
 
 // ─── Login Page ──────────────────────────────────────────────────────────────────
+const CONTACT = {
+  emails: ["support@worldviewcationtravelandtours.com", "migueljavier1939@gmail.com"],
+  phone: { display: "0915 811 4801", intl: "639158114801" }, // number without + or spaces, used for the links
+  viber: true,    // set to false if this number isn't on Viber
+  whatsapp: true, // set to false if this number isn't on WhatsApp
+};
+
+function ContactDialog({ onClose }: { onClose: () => void }) {
+  const [copied, setCopied] = useState("");
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => { closeRef.current?.focus(); }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
+      setTimeout(() => setCopied(""), 1500);
+    } catch {}
+  };
+
+  const pill = { padding: "6px 12px", borderRadius: "8px", border: "1.5px solid #d4e2f0", background: "white", color: "#1e4f91", fontFamily: "Poppins, sans-serif", fontSize: "12px", fontWeight: 600, cursor: "pointer", textDecoration: "none", whiteSpace: "nowrap" } as const;
+  const label = { fontFamily: "Poppins, sans-serif", fontSize: "11px", fontWeight: 600, color: "#6b82a0", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: "10px" } as const;
+  const box = { padding: "12px 14px", background: "#f8fbff", border: "1px solid #e4eef8", borderRadius: "12px", marginBottom: "8px" } as const;
+  const value = { fontSize: "14px", color: "#1a2e4a", fontWeight: 500, wordBreak: "break-all", textDecoration: "none" } as const;
+
+  return (
+    <div
+      onClick={onClose}
+      style={{ position: "fixed", inset: 0, zIndex: 200, background: "rgba(2,15,40,0.6)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", overflowY: "auto" }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="contact-title"
+        onClick={e => e.stopPropagation()}
+        style={{ position: "relative", width: "100%", maxWidth: "440px", background: "white", borderRadius: "20px", padding: "32px", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}
+      >
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          style={{ position: "absolute", top: "14px", right: "16px", width: "32px", height: "32px", borderRadius: "50%", border: "none", background: "#f0f5fb", color: "#6b82a0", fontSize: "16px", cursor: "pointer" }}
+        >
+          ✕
+        </button>
+
+        <h2 id="contact-title" style={{ fontFamily: "Poppins, sans-serif", fontSize: "20px", fontWeight: 700, color: "#1a2e4a", marginBottom: "8px", paddingRight: "28px" }}>
+          Want to have access? Contact us!
+        </h2>
+        <p style={{ fontSize: "13px", color: "#6b82a0", lineHeight: 1.5, marginBottom: "22px" }}>
+          Tell us your full name and the email address you'd like to sign in with.
+        </p>
+
+        <div style={label}>Email</div>
+        {CONTACT.emails.map(email => (
+          <div key={email} style={{ ...box, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+            <a href={`mailto:${email}`} style={{ ...value, color: "#1e4f91" }}>{email}</a>
+            <button type="button" onClick={() => copy(email)} style={pill}>{copied === email ? "Copied ✓" : "Copy"}</button>
+          </div>
+        ))}
+
+        <div style={{ ...label, marginTop: "20px" }}>Or via Call/SMS</div>
+        <div style={box}>
+          <div style={{ ...value, marginBottom: "10px" }}>{CONTACT.phone.display}</div>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            <a href={`tel:+${CONTACT.phone.intl}`} style={pill}>Call</a>
+            <a href={`sms:+${CONTACT.phone.intl}`} style={pill}>Text</a>
+            {CONTACT.viber && (
+              <a href={`viber://chat?number=%2B${CONTACT.phone.intl}`} style={pill}>Viber</a>
+            )}
+            {CONTACT.whatsapp && (
+              <a href={`https://wa.me/${CONTACT.phone.intl}`} target="_blank" rel="noopener noreferrer" style={pill}>WhatsApp</a>
+            )}
+            <button type="button" onClick={() => copy(CONTACT.phone.display)} style={pill}>
+              {copied === CONTACT.phone.display ? "Copied ✓" : "Copy"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LoginPage({ onLogin }: { onLogin: (u: User) => void }) {
+  const [contactOpen, setContactOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -238,14 +329,20 @@ function LoginPage({ onLogin }: { onLogin: (u: User) => void }) {
 
           <div style={{ textAlign: "center", marginTop: "20px", fontSize: "13px", color: "#6b82a0" }}>
             Need access?{" "}
-            <a href="mailto:support@worldviewcationtravelandtours.com" style={{ color: "#1e4f91", fontWeight: 600, textDecoration: "none", fontFamily: "Poppins, sans-serif" }}>
+            <button
+              type="button"
+              onClick={() => setContactOpen(true)}
+              aria-haspopup="dialog"
+              style={{ background: "none", border: "none", padding: 0, color: "#1e4f91", fontWeight: 600, fontFamily: "Poppins, sans-serif", fontSize: "13px", cursor: "pointer" }}
+            >
               Contact support
-            </a>
+            </button>
           </div>
 
           
         </div>
       </div>
+      {contactOpen && <ContactDialog onClose={() => setContactOpen(false)} />}
     </div>
   );
 }
