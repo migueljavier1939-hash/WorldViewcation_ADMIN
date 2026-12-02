@@ -6,7 +6,7 @@ import dashboardWelcomeImg from "@/imports/DashboardWelcome.jpeg";
 type View = "login" | "dashboard" | "promos" | "gallery" | "feedback" | "settings";
 type Theme = "light" | "dark";
 
-interface User { name: string; email: string; role: string; photo?: string; }
+interface User { name: string; email: string; role: string; phone?: string; photo?: string; }
 interface Inquiry {
   id: number;
   name: string;
@@ -1269,40 +1269,146 @@ function FeedbackPanel() {
 }
 
 // ─── Settings Panel ──────────────────────────────────────────────────────────────
+function resizeAvatar(file: File, size = 256): Promise<File> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const sx = (img.naturalWidth - side) / 2;
+      const sy = (img.naturalHeight - side) / 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { reject(new Error("canvas")); return; }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+      canvas.toBlob(
+        blob => (blob ? resolve(new File([blob], "avatar.jpg", { type: "image/jpeg" })) : reject(new Error("blob"))),
+        "image/jpeg",
+        0.88
+      );
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("load")); };
+    img.src = url;
+  });
+}
+
 function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; onUpdate: (u: User) => void; theme: Theme; onThemeChange: (t: Theme) => void }) {
-  const [profile, setProfile] = useState({ name: user.name, email: user.email, phone: "09084175922", role: user.role, photo: user.photo || "" });
-  const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
-  const [saved, setSaved] = useState(false);
-  const [photoError, setPhotoError] = useState("");
   const [tab, setTab] = useState<"profile" | "security" | "theme">("profile");
+  const [notice, setNotice] = useState("");
+
+  // Profile
+  const [name, setName] = useState(user.name);
+  const [phone, setPhone] = useState(user.phone ?? "");
+  const [photoPreview, setPhotoPreview] = useState(user.photo ?? "");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
 
-  const saveProfile = (e: React.FormEvent) => {
-    e.preventDefault();
-    onUpdate({ ...user, name: profile.name, email: profile.email, role: profile.role, photo: profile.photo });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
+  // Security
+  const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
+  const [passwordError, setPasswordError] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(""), 3500);
   };
 
-  const uploadProfilePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const pickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-
     setPhotoError("");
+
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
       setPhotoError("Please choose a PNG, JPG, or WEBP image.");
-      e.target.value = "";
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setPhotoError("The profile picture must be 5 MB or smaller.");
-      e.target.value = "";
+    if (file.size > 15 * 1024 * 1024) {
+      setPhotoError("That image is too large. Please choose one under 15 MB.");
       return;
     }
+    try {
+      const small = await resizeAvatar(file);
+      const reader = new FileReader();
+      reader.onload = ev => setPhotoPreview(ev.target?.result as string);
+      reader.readAsDataURL(small);
+      setPhotoFile(small);
+      setRemovePhoto(false);
+    } catch {
+      setPhotoError("We couldn't read that image. Please try another file.");
+    }
+  };
 
-    const reader = new FileReader();
-    reader.onload = event => setProfile(current => ({ ...current, photo: event.target?.result as string }));
-    reader.readAsDataURL(file);
+  const dropPhoto = () => {
+    setPhotoPreview("");
+    setPhotoFile(null);
+    setRemovePhoto(true);
+    setPhotoError("");
+  };
+
+  const saveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError("");
+    if (name.trim().length < 2) { setProfileError("Please enter your name."); return; }
+
+    setSavingProfile(true);
+    try {
+      const body = new FormData();
+      body.append("name", name.trim());
+      body.append("phone", phone.trim());
+      if (photoFile) body.append("photo", photoFile);
+      else if (removePhoto) body.append("removePhoto", "1");
+
+      const { res, data } = await api("/api/admin/account/profile", { method: "POST", body });
+      if (!res.ok) { setProfileError(data.error ?? "Couldn't save your profile. Please try again."); return; }
+      const saved = data as User;
+      onUpdate(saved);
+      setName(saved.name);
+      setPhone(saved.phone ?? "");
+      setPhotoPreview(saved.photo ?? "");
+      setPhotoFile(null);
+      setRemovePhoto(false);
+      showNotice("Profile saved.");
+    } catch {
+      setProfileError("Couldn't reach the server. Please check your connection.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError("");
+    const { current, next, confirm } = passwords;
+    if (!current || !next || !confirm) { setPasswordError("Please fill in all three fields."); return; }
+    if (next.length < 10) { setPasswordError("The new password must be at least 10 characters."); return; }
+    if (next !== confirm) { setPasswordError("The new passwords don't match."); return; }
+    if (next === current) { setPasswordError("The new password must be different from the current one."); return; }
+
+    setSavingPassword(true);
+    try {
+      const { res, data } = await api("/api/admin/account/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current, next }),
+      });
+      if (!res.ok) { setPasswordError(data.error ?? "Couldn't change the password. Please try again."); return; }
+      setPasswords({ current: "", next: "", confirm: "" });
+      showNotice("Password updated. Any other devices have been signed out.");
+    } catch {
+      setPasswordError("Couldn't reach the server. Please check your connection.");
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const tabs: { id: typeof tab; label: string }[] = [
@@ -1310,6 +1416,7 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
     { id: "security", label: "Security" },
     { id: "theme", label: "Theme" },
   ];
+  const locked = { background: "#f8fafc", color: "#94a3b8", cursor: "not-allowed" } as const;
 
   return (
     <div>
@@ -1329,9 +1436,9 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
         ))}
       </div>
 
-      {saved && (
-        <div style={{ background: "#edf4e0", border: "1px solid #bbf7d0", borderRadius: "10px", padding: "12px 16px", marginBottom: "20px", color: "#166534", fontSize: "14px", display: "flex", alignItems: "center", gap: "8px" }}>
-          <Icon.Check /> Changes saved successfully.
+      {notice && (
+        <div role="status" style={{ background: "#edf4e0", border: "1px solid #bbf7d0", borderRadius: "10px", padding: "12px 16px", marginBottom: "20px", color: "#166534", fontSize: "14px", display: "flex", alignItems: "center", gap: "8px" }}>
+          <Icon.Check /> {notice}
         </div>
       )}
 
@@ -1340,17 +1447,11 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
           <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "28px", paddingBottom: "24px", borderBottom: "1px solid #f0f5fb" }}>
             <div style={{ position: "relative", flexShrink: 0 }}>
               <div style={{ width: "72px", height: "72px", borderRadius: "50%", background: "linear-gradient(135deg, #1e4f91, #3b9ede)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "28px", fontWeight: 700, color: "white", fontFamily: "Poppins, sans-serif", overflow: "hidden", border: "3px solid white", boxShadow: "0 0 0 1px #d4e2f0" }}>
-                {profile.photo ? (
-                  <img src={profile.photo} alt="Profile preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                ) : profile.name.charAt(0)}
+                {photoPreview ? (
+                  <img src={photoPreview} alt="Profile preview" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                ) : (name || "?").charAt(0)}
               </div>
-              <input
-                ref={photoRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={uploadProfilePhoto}
-                style={{ display: "none" }}
-              />
+              <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickPhoto} style={{ display: "none" }} />
               <button
                 type="button"
                 onClick={() => photoRef.current?.click()}
@@ -1362,11 +1463,18 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
               </button>
             </div>
             <div>
-              <div style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700, fontSize: "18px", color: "#1a2e4a" }}>{profile.name}</div>
-              <div style={{ color: "#6b82a0", fontSize: "14px" }}>{profile.role}</div>
-              <button type="button" onClick={() => photoRef.current?.click()} style={{ background: "none", border: "none", color: "#1e4f91", fontFamily: "Poppins, sans-serif", fontSize: "12px", fontWeight: 600, cursor: "pointer", padding: "4px 0 0" }}>
-                Change profile picture
-              </button>
+              <div style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700, fontSize: "18px", color: "#1a2e4a" }}>{name || user.name}</div>
+              <div style={{ color: "#6b82a0", fontSize: "14px" }}>{user.role}</div>
+              <div style={{ display: "flex", gap: "14px", paddingTop: "4px" }}>
+                <button type="button" onClick={() => photoRef.current?.click()} style={{ background: "none", border: "none", color: "#1e4f91", fontFamily: "Poppins, sans-serif", fontSize: "12px", fontWeight: 600, cursor: "pointer", padding: 0 }}>
+                  Change profile picture
+                </button>
+                {photoPreview && (
+                  <button type="button" onClick={dropPhoto} style={{ background: "none", border: "none", color: "#b91c1c", fontFamily: "Poppins, sans-serif", fontSize: "12px", fontWeight: 600, cursor: "pointer", padding: 0 }}>
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           {photoError && <div role="alert" style={{ color: "#b91c1c", fontSize: "12px", marginTop: "-16px", marginBottom: "20px" }}>{photoError}</div>}
@@ -1374,43 +1482,53 @@ function SettingsPanel({ user, onUpdate, theme, onThemeChange }: { user: User; o
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
               <div>
                 <label className="form-label">Full Name</label>
-                <input className="form-input" value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))} />
+                <input className="form-input" maxLength={100} value={name} onChange={e => setName(e.target.value)} />
               </div>
               <div>
                 <label className="form-label">Role</label>
-                <select className="form-input" value={profile.role} onChange={e => setProfile(p => ({ ...p, role: e.target.value }))} style={{ cursor: "pointer" }}>
-                  <option>Staff</option><option>Manager</option><option>Administrator</option>
-                </select>
+                <input className="form-input" value={user.role} disabled style={locked} />
               </div>
               <div>
                 <label className="form-label">Email Address</label>
-                <input className="form-input" type="email" value={profile.email} onChange={e => setProfile(p => ({ ...p, email: e.target.value }))} />
+                <input className="form-input" type="email" value={user.email} disabled style={locked} />
               </div>
               <div>
                 <label className="form-label">Phone Number</label>
-                <input className="form-input" value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))} />
+                <input className="form-input" maxLength={40} placeholder="+63 9XX XXX XXXX" value={phone} onChange={e => setPhone(e.target.value)} />
               </div>
             </div>
             <div style={{ marginBottom: "20px" }}>
               <label className="form-label">Agency Name</label>
-              <input className="form-input" value="World Viewcation Travel & Tours" disabled style={{ background: "#f8fafc", color: "#94a3b8", cursor: "not-allowed" }} />
+              <input className="form-input" value="World Viewcation Travel & Tours" disabled style={locked} />
             </div>
-            <button className="btn-primary" type="submit">Save Changes</button>
+            {profileError && <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{profileError}</div>}
+            <button className="btn-primary" type="submit" disabled={savingProfile}>{savingProfile ? "Saving…" : "Save Changes"}</button>
           </form>
         </div>
       )}
 
       {tab === "security" && (
         <div className="section-card" style={{ maxWidth: "480px" }}>
-          <h3 style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700, fontSize: "16px", color: "#1a2e4a", marginBottom: "20px" }}>Change Password</h3>
-          <form onSubmit={e => { e.preventDefault(); if (passwords.next === passwords.confirm && passwords.next.length >= 6) { setPasswords({ current: "", next: "", confirm: "" }); setSaved(true); setTimeout(() => setSaved(false), 2500); } }}>
+          <h3 style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700, fontSize: "16px", color: "#1a2e4a", marginBottom: "8px" }}>Change Password</h3>
+          <p style={{ fontSize: "13px", color: "#6b82a0", marginBottom: "20px" }}>Use at least 10 characters. Changing your password signs you out on every other device.</p>
+          <form onSubmit={changePassword}>
             {(["current", "next", "confirm"] as const).map((k, i) => (
               <div key={k} style={{ marginBottom: "16px" }}>
                 <label className="form-label">{["Current Password", "New Password", "Confirm New Password"][i]}</label>
-                <input className="form-input" type="password" value={passwords[k]} onChange={e => setPasswords(p => ({ ...p, [k]: e.target.value }))} placeholder={["Enter current password", "Min. 6 characters", "Repeat new password"][i]} />
+                <input
+                  className="form-input"
+                  type="password"
+                  autoComplete={k === "current" ? "current-password" : "new-password"}
+                  value={passwords[k]}
+                  onChange={e => setPasswords(p => ({ ...p, [k]: e.target.value }))}
+                  placeholder={["Enter current password", "At least 10 characters", "Repeat new password"][i]}
+                />
               </div>
             ))}
-            <button className="btn-primary" type="submit" style={{ marginTop: "8px" }}>Update Password</button>
+            {passwordError && <div role="alert" style={{ color: "#b91c1c", fontSize: "13px", marginBottom: "12px" }}>{passwordError}</div>}
+            <button className="btn-primary" type="submit" disabled={savingPassword} style={{ marginTop: "8px" }}>
+              {savingPassword ? "Updating…" : "Update Password"}
+            </button>
           </form>
         </div>
       )}
@@ -1447,7 +1565,13 @@ export default function App() {
   const [view, setView] = useState<View>("login");
   const [user, setUser] = useState<User | null>(null);
   
-  const [theme, setTheme] = useState<Theme>("light");
+  const [theme, setTheme] = useState<Theme>(() => {
+    try { return localStorage.getItem("wv_admin_theme") === "dark" ? "dark" : "light"; } catch { return "light"; }
+  });
+  const changeTheme = (t: Theme) => {
+    setTheme(t);
+    try { localStorage.setItem("wv_admin_theme", t); } catch {}
+  };
 
   const login = (u: User) => { setUser(u); setView("dashboard"); };
   
@@ -1498,7 +1622,7 @@ export default function App() {
           {view === "promos" && <PromosPanel />}
           {view === "gallery" && <GalleryPanel />}
           {view === "feedback" && <FeedbackPanel />}
-          {view === "settings" && <SettingsPanel user={user} onUpdate={u => setUser(u)} theme={theme} onThemeChange={setTheme} />}
+          {view === "settings" && <SettingsPanel user={user} onUpdate={u => setUser(u)} theme={theme} onThemeChange={changeTheme} />}
         </div>
       </main>
     </div>

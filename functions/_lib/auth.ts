@@ -3,6 +3,25 @@ export interface Env {
   SESSION_SECRET: string;
 }
 
+export type AdminRow = {
+  email: string;
+  full_name: string | null;
+  role: string;
+  phone: string | null;
+  photo_url: string | null;
+};
+
+// The shape the admin screen uses for the signed-in user
+export function toUser(a: AdminRow) {
+  return {
+    name: a.full_name ?? "Admin",
+    email: a.email,
+    role: a.role,
+    phone: a.phone ?? "",
+    photo: a.photo_url ?? undefined,
+  };
+}
+
 const encoder = new TextEncoder();
 export const COOKIE_NAME = "wv_admin";
 const SESSION_SECONDS = 60 * 60 * 12; // stay signed in for 12 hours
@@ -41,6 +60,16 @@ export async function verifyPassword(password: string, stored: string): Promise<
     )
   );
   return safeEqual(bits, fromBase64(hashB64));
+}
+
+// Same format as the hash-password.mjs script: "salt:hash", PBKDF2 with 100,000 rounds
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, key, 256)
+  );
+  return toBase64(salt) + ":" + toBase64(bits);
 }
 
 async function hmacKey(secret: string) {
@@ -82,7 +111,16 @@ export async function getAdminId(request: Request, env: Env): Promise<number | n
       fromBase64Url(sig),
       encoder.encode(`${idStr}.${expStr}`)
     );
-    return ok ? id : null;
+    if (!ok) return null;
+
+    // A session started before the last password change is no longer valid
+    const row = await env.DB
+      .prepare("SELECT pw_changed_at FROM admins WHERE id = ?1")
+      .bind(id)
+      .first<{ pw_changed_at: number }>();
+    if (!row) return null;
+    const issuedAt = expires - SESSION_SECONDS;
+    return issuedAt >= row.pw_changed_at ? id : null;
   } catch {
     return null;
   }

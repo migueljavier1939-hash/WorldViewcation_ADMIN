@@ -1,4 +1,4 @@
-import { verifyPassword, createSessionCookie } from "../_lib/auth";
+import { verifyPassword, createSessionCookie, toUser } from "../_lib/auth";
 import type { Env } from "../_lib/auth";
 
 const MAX_ATTEMPTS = 5;
@@ -30,9 +30,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const password = body.password ?? "";
 
   const admin = await env.DB
-    .prepare("SELECT id, email, full_name, role, password_hash FROM admins WHERE email = ?1")
+    .prepare("SELECT id, email, full_name, role, phone, photo_url, password_hash FROM admins WHERE email = ?1")
     .bind(email)
-    .first<{ id: number; email: string; full_name: string | null; role: string; password_hash: string }>();
+    .first<{
+      id: number;
+      email: string;
+      full_name: string | null;
+      role: string;
+      phone: string | null;
+      photo_url: string | null;
+      password_hash: string;
+    }>();
 
   const ok = await verifyPassword(password, admin?.password_hash ?? DUMMY_HASH);
 
@@ -42,8 +50,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   await env.DB.prepare("DELETE FROM login_attempts WHERE ip = ?1").bind(ip).run();
-  return Response.json(
-    { name: admin.full_name ?? "Admin", email: admin.email, role: admin.role },
-    { headers: { "Set-Cookie": await createSessionCookie(env, admin.id) } }
-  );
+  return Response.json(toUser(admin), {
+    headers: { "Set-Cookie": await createSessionCookie(env, admin.id) },
+  });
 };
